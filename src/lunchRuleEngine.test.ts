@@ -3065,6 +3065,42 @@ runTest("RL-1", "單一來源與每日總量都會限制，時間過後恢復", 
   return "ok";
 });
 
+/* === 推薦多樣性 === */
+runTest("DV-1", "不同條件不應永遠推同一道，同樣輸入結果固定", () => {
+  const queries = [
+    "不吃豬肉，100元內，25分鐘", "想吃麵", "想吃麵，120元", "不吃牛肉", "150元內", "吃素，想吃麵",
+    "不吃辣，想吃飯", "不吃豬肉和牛肉，一百元以內，想吃麵", "空堂一小時", "全素",
+  ];
+  const tops = queries.map((q) => {
+    const a = evaluateLunchRecommendation(q, DEMO_MEAL_CATALOG).matches[0]?.meal.name;
+    const b = evaluateLunchRecommendation(q, DEMO_MEAL_CATALOG).matches[0]?.meal.name;
+    assert(a !== undefined && a === b, `「${q}」同樣輸入應得到同樣結果`);
+    return a;
+  });
+  const distinct = new Set(tops).size;
+  assert(distinct >= 5, `10 種輸入至少應有 5 種首選，實際 ${distinct}：${tops.join("、")}`);
+  return `distinct=${distinct}`;
+});
+
+runTest("DV-2", "趕時間時最快的優先，想省錢時最便宜的優先", () => {
+  const mains = (q: string) =>
+    evaluateLunchRecommendation(q, DEMO_MEAL_CATALOG).matches.filter((m) => m.meal.mealCategory === "main");
+  const fast = mains("趕時間，想吃飯").filter((m) => m.meal.starchType === "rice");
+  assert(
+    fast.every((m) => (fast[0].estimatedMinutes ?? 999) <= (m.estimatedMinutes ?? 999)),
+    "趕時間應推最快的飯類",
+  );
+  const cheap = mains("越便宜越好，想吃麵").filter((m) => m.meal.starchType === "noodle");
+  assert(cheap.every((m) => (cheap[0].totalPrice ?? 9999) <= (m.totalPrice ?? 9999)), "想省錢應推最便宜的麵");
+  return `fast=${fast[0].meal.name}, cheap=${cheap[0].meal.name}`;
+});
+
+runTest("DV-3", "已有推薦時，問店家只列出相關的餐點", () => {
+  const r = evaluateLunchRecommendation("不吃豬肉和牛肉，一百元以內，想吃麵", DEMO_MEAL_CATALOG);
+  assert((r.storeQuestions ?? []).every((q) => /麵|冬粉/.test(q.mealName)), JSON.stringify(r.storeQuestions));
+  return `questions=${r.storeQuestions?.length}`;
+});
+
 const failed = results.filter((r) => !r.passed);
 console.log(`\nSummary: ${results.length - failed.length}/${results.length} passed.`);
 if (failed.length > 0) {

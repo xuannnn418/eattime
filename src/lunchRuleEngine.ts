@@ -125,6 +125,14 @@ export interface DietaryConflict {
   message: string;
 }
 
+/** 可推薦餐點的摘要，已依推薦順序排列 */
+export interface MatchedMeal {
+  name: string;
+  storeCategory: string;
+  totalPrice: number | null;
+  estimatedMinutes: number | null;
+}
+
 /** 已排除的餐點與原因，供介面區分「已確認／待確認／不符合」 */
 export interface RejectedMeal {
   name: string;
@@ -141,6 +149,7 @@ export interface RecommendationEvaluation {
   reasons: string[];
   conflicts?: DietaryConflict[];
   rejectedMeals?: RejectedMeal[];
+  matchedMeals?: MatchedMeal[];
   /** 首選餐點符合了哪些條件（僅 success 時有值） */
   matchReasons?: string[];
   /** 需要讓使用者知道的補充說明，例如「找不到你想吃的水餃」 */
@@ -1006,6 +1015,39 @@ function collectPreferences(parsed: ParsedInput): FoodPreference[] {
   return prefs;
 }
 
+/** null 與 Infinity 相減會變成 NaN，改用很大的數代表未知 */
+function comparableNumber(value: number | null): number {
+  return value ?? Number.MAX_SAFE_INTEGER;
+}
+
+/** 由輸入內容與餐點 ID 算出固定的排序值（FNV-1a） */
+function rotationKey(seed: string, id: string): number {
+  let hash = 0x811c9dc5;
+  for (const ch of `${seed}|${id}`) {
+    hash = Math.imul(hash ^ ch.codePointAt(0)!, 0x01000193) >>> 0;
+  }
+  // 再攪拌一次，避免相近的 ID 排序值也相近
+  hash = Math.imul(hash ^ (hash >>> 15), 0x85ebca6b) >>> 0;
+  return (hash ^ (hash >>> 13)) >>> 0;
+}
+
+/** 首選不變；後面的選項在同等級內優先挑不同店家類型 */
+function pickVaried(
+  sorted: EvaluatedMeal[],
+  levelOf: (m: EvaluatedMeal) => number,
+  count: number,
+): EvaluatedMeal[] {
+  const rest = [...sorted];
+  const picked: EvaluatedMeal[] = [];
+  while (picked.length < count && rest.length > 0) {
+    const level = levelOf(rest[0]);
+    const used = new Set(picked.map((m) => m.meal.storeCategory));
+    const idx = rest.findIndex((m) => levelOf(m) === level && !used.has(m.meal.storeCategory));
+    picked.push(...rest.splice(Math.max(idx, 0), 1));
+  }
+  return picked;
+}
+
 /** 說明首選餐點符合哪些條件；只列出實際檢查過的項目 */
 function buildMatchReasons(
   entry: EvaluatedMeal,
@@ -1277,10 +1319,14 @@ export function evaluateLunchRecommendation(
     preferences.filter((p) => !p.test(entry.meal)).length;
 
   // 先問想吃的，再問缺最少資訊的
-  const storeQuestions = [...unconfirmedCandidates]
+  const bestUnmet = matches.length > 0 ? Math.min(...matches.map(unmetPreferences)) : Infinity;
+  const storeQuestions = unconfirmedCandidates
+    // 已有可推薦餐點時，只問跟想吃的一樣相關的，不塞不相干的餐點
+    .filter((c) => unmetPreferences(c) <= bestUnmet)
     .sort(
       (a, b) =>
         unmetPreferences(a) - unmetPreferences(b) ||
+        getMealCategoryPriority(a.meal) - getMealCategoryPriority(b.meal) ||
         a.unconfirmedReasons.length - b.unconfirmedReasons.length,
     )
     .map((c) => buildStoreQuestion(c, parsed, isIngredientFullyConfirmed(c.meal)))
@@ -1344,7 +1390,13 @@ export function evaluateLunchRecommendation(
     };
   }
 
-  // 排序：已明確分類之主餐優先（unknown/缺漏不視為主餐），同類別內保留偏好麵食／飯類、時間與價格遞增
+  // 排序：已明確分類之主餐優先（unknown/缺漏不視為主餐），同類別內再看偏好、是否趕時間，其餘輪流
+  const wantsCheapest = /便宜|省錢|最省|沒什麼錢/.test(rawQuery);
+  const isRushing = /趕時間|來不及|馬上|超趕|快一點|越快越好|最快/.test(rawQuery);
+  const rotationSeed = rawQuery.replace(/[\s，,。.；;、！!？?]/g, "");
+  const isTimeTight = (entry: EvaluatedMeal) =>
+    parsed.gapMinutes !== null &&
+    (entry.estimatedMinutes === null || entry.estimatedMinutes > parsed.gapMinutes / 2);
   matches.sort((a, b) => {
     // 點名想吃的（例如牛肉麵、水餃）優先於主餐分類
     const aUnmet = unmetPreferences(a);
@@ -1366,16 +1418,29 @@ export function evaluateLunchRecommendation(
       if (aScore !== bScore) return aScore - bScore;
     }
 
-    const aTime = a.estimatedMinutes ?? Number.POSITIVE_INFINITY;
-    const bTime = b.estimatedMinutes ?? Number.POSITIVE_INFINITY;
-    if (aTime !== bTime) return aTime - bTime;
+    if (wantsCheapest) {
+      const byPrice = comparableNumber(a.totalPrice) - comparableNumber(b.totalPrice);
+      if (byPrice !== 0) return byPrice;
+    }
 
-    const aPrice = a.totalPrice ?? Number.POSITIVE_INFINITY;
-    const bPrice = b.totalPrice ?? Number.POSITIVE_INFINITY;
-    return aPrice - bPrice;
+    // 真的趕時間才比誰快；時間都很充裕時，差幾分鐘沒有意義
+    const aTight = isTimeTight(a);
+    const bTight = isTimeTight(b);
+    if (aTight !== bTight) return aTight ? 1 : -1;
+    if (aTight || isRushing) {
+      const byTime = comparableNumber(a.estimatedMinutes) - comparableNumber(b.estimatedMinutes);
+      if (byTime !== 0) return byTime;
+    }
+
+    // 條件一樣好：依輸入內容輪流，避免永遠推同一道；同樣的輸入結果固定
+    return rotationKey(rotationSeed, a.meal.id) - rotationKey(rotationSeed, b.meal.id);
   });
 
-  const topMatches = matches.slice(0, 2);
+  const topMatches = pickVaried(
+    matches,
+    (m) => unmetPreferences(m) * 10 + getMealCategoryPriority(m.meal),
+    3,
+  );
   const primary = topMatches[0];
   const hasBudget = parsed.budget !== null;
 
@@ -1386,6 +1451,7 @@ export function evaluateLunchRecommendation(
         : `約 ${primary.estimatedMinutes} 分鐘`
       : "無可靠等待時間資料";
 
+  const orderedMatches = [...topMatches, ...matches.filter((m) => !topMatches.includes(m))];
   const mealSummary = topMatches.map((m) => formatMealLine(m, hasBudget)).join("；");
   const unconfirmedNote =
     unconfirmedCandidates.length > 0
@@ -1407,7 +1473,13 @@ export function evaluateLunchRecommendation(
   return {
     status: "success",
     parsed,
-    matches,
+    matches: orderedMatches,
+    matchedMeals: orderedMatches.map((m) => ({
+      name: m.meal.name,
+      storeCategory: m.meal.storeCategory ?? "",
+      totalPrice: m.totalPrice,
+      estimatedMinutes: m.estimatedMinutes,
+    })),
     unconfirmedCandidates,
     storeQuestions,
     ingredientDetails: topMatches.map((m) => m.ingredientStatus),

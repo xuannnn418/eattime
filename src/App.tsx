@@ -7,13 +7,11 @@ import { ChangeEvent, ClipboardEvent, FormEvent, useEffect, useRef, useState } f
 import {
   AlertCircle,
   Check,
-  Clock,
   Copy,
   ImagePlus,
   Info,
   Loader2,
   MessageSquareQuote,
-  Store,
   Trash2,
   Utensils,
 } from "lucide-react";
@@ -24,6 +22,7 @@ import {
   type LunchRecommendation,
   type RecommendationEvaluation,
   type RecommendationStatus,
+  type MatchedMeal,
   type RejectedMeal,
 } from "./lunchRuleEngine";
 import type { StoreQuestion } from "./storeQuestions";
@@ -32,6 +31,7 @@ import { DEMO_MEAL_CATALOG } from "./demo/demoCatalogLoader";
 interface ResultExtras {
   matchCount: number;
   rejectedMeals: RejectedMeal[];
+  matchedMeals: MatchedMeal[];
   matchReasons: string[];
   notices: string[];
   understoodConditions: string[];
@@ -41,6 +41,7 @@ interface ResultExtras {
 const EMPTY_EXTRAS: ResultExtras = {
   matchCount: 0,
   rejectedMeals: [],
+  matchedMeals: [],
   matchReasons: [],
   notices: [],
   understoodConditions: [],
@@ -101,6 +102,23 @@ function StoreQuestionCard({ questions }: { questions: StoreQuestion[] }) {
       </ul>
     </article>
   );
+}
+
+const EXAMPLE_QUERIES = [
+  "不吃豬肉，100元內，25分鐘",
+  "對花生過敏",
+  "吃素，想吃麵",
+  "吃素但想吃雞腿飯",
+];
+
+function formatMealFacts(meal: MatchedMeal): string {
+  return [
+    meal.totalPrice !== null ? `${meal.totalPrice} 元` : "價格未知",
+    meal.estimatedMinutes !== null ? `約 ${meal.estimatedMinutes} 分鐘` : "等待時間未知",
+    meal.storeCategory.replace(/^【DEMO 模擬】/, ""),
+  ]
+    .filter(Boolean)
+    .join("・");
 }
 
 function MealGroupList({
@@ -358,9 +376,13 @@ export default function App() {
     setCopied(false);
   }
 
-  async function handleSubmit(event: FormEvent) {
+  function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    const trimmed = query.trim();
+    void runSearch(query);
+  }
+
+  async function runSearch(text: string) {
+    const trimmed = text.trim();
 
     if (!trimmed && !selectedImage) {
       if (timerRef.current !== null) {
@@ -487,6 +509,7 @@ export default function App() {
           extractedCount?: number;
           unconfirmedCandidates?: EvaluatedMeal[];
           rejectedMeals?: RejectedMeal[];
+          matchedMeals?: MatchedMeal[];
           matchReasons?: string[];
           notices?: string[];
           understoodConditions?: string[];
@@ -550,6 +573,7 @@ export default function App() {
           {
             matchCount: data.matchCount ?? 0,
             rejectedMeals: data.rejectedMeals ?? [],
+            matchedMeals: data.matchedMeals ?? [],
             matchReasons: data.matchReasons ?? [],
             notices: data.notices ?? [],
             understoodConditions: data.understoodConditions ?? [],
@@ -595,6 +619,7 @@ export default function App() {
         {
           matchCount: evaluation.matches.length,
           rejectedMeals: evaluation.rejectedMeals ?? [],
+          matchedMeals: evaluation.matchedMeals ?? [],
           matchReasons: evaluation.matchReasons ?? [],
           notices: evaluation.notices ?? [],
           understoodConditions: evaluation.understoodConditions ?? [],
@@ -633,7 +658,9 @@ export default function App() {
             className="min-h-[44px] px-3 rounded-lg text-sm font-semibold text-teal-800 hover:bg-teal-50 inline-flex items-center gap-1.5 shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-700"
           >
             <Info className="h-4 w-4" aria-hidden="true" />
-            關於<span className="hidden sm:inline">這個作品</span>
+            <span>
+              關於<span className="hidden sm:inline">這個作品</span>
+            </span>
           </button>
         </div>
       </header>
@@ -712,7 +739,7 @@ export default function App() {
                 <textarea
                   ref={textareaRef}
                   id="lunch-query"
-                  rows={4}
+                  rows={3}
                   value={query}
                   onChange={(e) => {
                     setQuery(e.target.value);
@@ -721,6 +748,22 @@ export default function App() {
                   placeholder="例如：只有25分鐘、100元內、想吃飯，不吃豬肉"
                   className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3.5 py-3 text-base text-slate-900 placeholder:text-slate-400 leading-relaxed focus:bg-white focus:border-teal-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-700/20 transition-colors resize-none"
                 />
+                <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="試試這些例子">
+                  {EXAMPLE_QUERIES.map((example) => (
+                    <button
+                      key={example}
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => {
+                        setQuery(example);
+                        void runSearch(example);
+                      }}
+                      className="min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white hover:bg-teal-50 hover:border-teal-700/60 disabled:opacity-60 text-sm text-slate-700 cursor-pointer disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-700"
+                    >
+                      {example}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div>
@@ -881,38 +924,20 @@ export default function App() {
 
               {!isLoading && recommendation && resultStatus === "success" && (
                 <div className="space-y-4">
-                  <article className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6">
-                    <h3 className="flex items-center gap-2.5 text-lg sm:text-xl font-bold text-slate-900 mb-2.5">
-                      <Store className="h-5 w-5 text-teal-800 shrink-0" aria-hidden="true" />
-                      <span>推薦店家類型</span>
-                    </h3>
-                    <p className="text-[17px] sm:text-lg leading-relaxed text-slate-800 break-words">
-                      {recommendation.推薦店家類型}
-                    </p>
-                  </article>
-
-                  <article className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6">
-                    <h3 className="flex items-center gap-2.5 text-lg sm:text-xl font-bold text-slate-900 mb-2.5">
-                      <Clock className="h-5 w-5 text-teal-800 shrink-0" aria-hidden="true" />
-                      <span>預估等待時間</span>
-                    </h3>
-                    <p className="text-[17px] sm:text-lg leading-relaxed text-slate-800 break-words [font-variant-numeric:tabular-nums]">
-                      {recommendation.預估等待時間}
-                    </p>
-                  </article>
-
-                  <article className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6">
-                    <h3 className="flex items-center gap-2.5 text-lg sm:text-xl font-bold text-slate-900 mb-2.5">
-                      <Utensils className="h-5 w-5 text-teal-800 shrink-0" aria-hidden="true" />
-                      <span>推薦餐點</span>
-                    </h3>
-                    <p className="text-[17px] sm:text-lg leading-relaxed text-slate-800 break-words [font-variant-numeric:tabular-nums]">
-                      {recommendation.推薦餐點}
-                    </p>
-                    {extras.matchReasons.length > 0 && (
-                      <div className="mt-3 pt-3 border-t border-slate-100">
-                        <p className="text-sm font-semibold text-slate-900 mb-1">為什麼推薦第一項</p>
-                        <ul className="space-y-1 text-sm text-slate-700">
+                  {extras.matchedMeals.length > 0 && (
+                    <article className="bg-white rounded-2xl border border-teal-700/40 p-5 sm:p-6">
+                      <h3 className="flex items-center gap-2 text-sm font-semibold text-teal-800">
+                        <Utensils className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        推薦你吃
+                      </h3>
+                      <p className="mt-1 text-2xl sm:text-3xl font-bold leading-snug text-slate-900 break-words">
+                        {extras.matchedMeals[0].name}
+                      </p>
+                      <p className="mt-1 text-base text-slate-700 [font-variant-numeric:tabular-nums]">
+                        {formatMealFacts(extras.matchedMeals[0])}
+                      </p>
+                      {extras.matchReasons.length > 0 && (
+                        <ul className="mt-3 space-y-1 text-sm text-slate-700" aria-label="推薦理由">
                           {extras.matchReasons.map((reason) => (
                             <li key={reason} className="flex gap-2">
                               <Check className="h-4 w-4 mt-0.5 text-teal-700 shrink-0" aria-hidden="true" />
@@ -920,9 +945,24 @@ export default function App() {
                             </li>
                           ))}
                         </ul>
-                      </div>
-                    )}
-                  </article>
+                      )}
+                      {extras.matchedMeals.length > 1 && (
+                        <div className="mt-4 pt-3 border-t border-slate-100">
+                          <p className="text-sm font-semibold text-slate-900">也可以考慮</p>
+                          <ul className="divide-y divide-slate-100">
+                            {extras.matchedMeals.slice(1, 3).map((meal, idx) => (
+                              <li key={`${meal.name}-${idx}`} className="py-2 break-words">
+                                <p className="font-medium text-slate-900">{meal.name}</p>
+                                <p className="text-sm text-slate-600 [font-variant-numeric:tabular-nums]">
+                                  {formatMealFacts(meal)}
+                                </p>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </article>
+                  )}
 
                   <article className="bg-white rounded-2xl border border-teal-700/30 p-5 sm:p-6">
                     <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
@@ -956,12 +996,14 @@ export default function App() {
                   </article>
 
                   {ingredientDetails.length > 0 && (
-                    <article className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 space-y-3">
-                      <h3 className="flex items-center gap-2.5 text-base sm:text-lg font-bold text-slate-900">
+                    <details className="group bg-white rounded-2xl border border-slate-200/90 px-5 sm:px-6 py-2">
+                      <summary className="min-h-[44px] flex items-center gap-2.5 cursor-pointer text-base font-bold text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 rounded-lg">
                         <Info className="h-5 w-5 text-teal-800 shrink-0" aria-hidden="true" />
-                        <span>成分狀態與提醒</span>
-                      </h3>
-                      <div className="space-y-3">
+                        <span>這幾道的成分</span>
+                        <span className="ml-auto text-xs font-semibold text-slate-500 group-open:hidden">展開</span>
+                        <span className="ml-auto text-xs font-semibold text-slate-500 hidden group-open:inline">收合</span>
+                      </summary>
+                      <div className="space-y-3 pt-1 pb-3">
                         {ingredientDetails.map((detail, idx) => (
                           <div
                             key={`${detail.mealName}-${idx}`}
@@ -987,7 +1029,7 @@ export default function App() {
                           </div>
                         ))}
                       </div>
-                    </article>
+                    </details>
                   )}
                 </div>
               )}
@@ -1164,6 +1206,14 @@ export default function App() {
                       可推薦 {extras.matchCount} 項、待確認 {unconfirmedCandidates.length} 項、已排除{" "}
                       {extras.rejectedMeals.length} 項
                     </p>
+                    <MealGroupList
+                      title="可推薦"
+                      tone="text-teal-800"
+                      meals={extras.matchedMeals.map((m) => ({
+                        name: m.name,
+                        reasons: [formatMealFacts(m)],
+                      }))}
+                    />
                     <MealGroupList
                       title="待確認，請先問店家"
                       tone="text-amber-800"

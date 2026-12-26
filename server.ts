@@ -76,6 +76,7 @@ function toApiResponse(evaluation: RecommendationEvaluation, extractedCount: num
     ingredientDetails: evaluation.ingredientDetails,
     unconfirmedCandidates: evaluation.unconfirmedCandidates,
     rejectedMeals: evaluation.rejectedMeals ?? [],
+    matchedMeals: evaluation.matchedMeals ?? [],
     matchReasons: evaluation.matchReasons ?? [],
     notices: evaluation.notices ?? [],
     understoodConditions: evaluation.understoodConditions ?? [],
