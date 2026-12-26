@@ -1,0 +1,8 @@
+{
+  "name": "午刻 EatTime",
+  "description": "輸入空堂時間、預算與忌口，或拍下菜單。能確認的直接推薦，不能確認的幫你準備好怎麼問店家。",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
