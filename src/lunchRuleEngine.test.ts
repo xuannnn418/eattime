@@ -29,6 +29,7 @@ import {
   createEmptyStoreVerificationRecord,
   recordMealPriceUpdate,
 } from "./data/verificationManager.ts";
+import { createRateLimiter, readLimit } from "./rateLimit.ts";
 import { DEMO_STORES } from "./demo/demoStores.ts";
 import { DEMO_MEALS } from "./demo/demoMeals.ts";
 import {
@@ -3045,6 +3046,23 @@ runTest("Q-2", "已排除的餐點與條件衝突時不得產生提問，最多�
   const conflict = evaluateLunchRecommendation("吃素但想吃牛肉", DEMO_MEAL_CATALOG);
   assert((conflict.storeQuestions?.length ?? 0) === 0, "衝突時不得產生提問");
   return "max=3";
+});
+
+/* === 圖片辨識次數限制 === */
+runTest("RL-1", "單一來源與每日總量都會限制，時間過後恢復", () => {
+  const check = createRateLimiter(
+    { limit: 2, windowMs: 1000, message: "client" },
+    { limit: 3, windowMs: 5000, message: "global" },
+  );
+  assert(check("a", 0).allowed && check("a", 1).allowed, "前兩次應通過");
+  const third = check("a", 2);
+  assert(third.allowed === false && third.message === "client", "第三次應被單一來源限制擋下");
+  assert(check("b", 3).allowed, "其他人不受影響");
+  const over = check("c", 4);
+  assert(over.allowed === false && over.message === "global", "總量用完應擋下所有人");
+  assert(check("a", 6000).allowed, "時間過後應恢復");
+  assert(readLimit("abc", 9) === 9 && readLimit("-1", 9) === 9 && readLimit("5", 9) === 5, "環境變數防呆");
+  return "ok";
 });
 
 const failed = results.filter((r) => !r.passed);

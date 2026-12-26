@@ -11,6 +11,7 @@ import {
   type RecommendationStatus,
 } from "./src/lunchRuleEngine.ts";
 import { DEMO_MEAL_CATALOG } from "./src/demo/demoCatalogLoader.ts";
+import { createRateLimiter, readLimit } from "./src/rateLimit.ts";
 
 // 先讀 .env.local 再讀 .env（先讀到的優先），與 README 的說明一致
 dotenv.config({ path: [".env.local", ".env"], quiet: true });
@@ -114,6 +115,26 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/heif",
 ]);
 
+// 同一個 Wi-Fi 的同學會共用一個 IP，所以單一來源的上限不能設太低
+const checkImageLimit = createRateLimiter(
+  {
+    limit: readLimit(process.env.IMAGE_LIMIT_PER_CLIENT, 40),
+    windowMs: 10 * 60_000,
+    message: "圖片辨識用得太頻繁了，請過幾分鐘再試。文字推薦仍可使用。",
+  },
+  {
+    limit: readLimit(process.env.IMAGE_LIMIT_PER_DAY, 200),
+    windowMs: 24 * 60 * 60_000,
+    message: "今天的圖片辨識次數已用完，請明天再試。文字推薦仍可使用。",
+  },
+);
+
+function getClientId(req: express.Request): string {
+  const forwarded = req.headers["x-forwarded-for"];
+  const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
+  return first || req.ip || "unknown";
+}
+
 async function createApp() {
   const app = express();
   app.use(express.json({ limit: "10mb" }));
@@ -181,6 +202,12 @@ async function createApp() {
         res.status(503).json({
           error: "圖片辨識尚未啟用：伺服器沒有設定 GEMINI_API_KEY。文字推薦仍可正常使用。",
         });
+        return;
+      }
+
+      const limit = checkImageLimit(getClientId(req));
+      if (limit.allowed === false) {
+        res.status(429).json({ error: limit.message });
         return;
       }
 

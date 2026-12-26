@@ -17,6 +17,8 @@ npm run dev
 
 圖片辨識需要 Gemini API Key：把 `.env.example` 複製成 `.env.local`，填入 `GEMINI_API_KEY`，再重新執行。沒有金鑰時，文字推薦仍可使用。不要把 `.env.local` 傳給別人。
 
+公開部署時，圖片辨識預設每天最多 200 次、同一來源每 10 分鐘 40 次。可用環境變數 `IMAGE_LIMIT_PER_DAY`、`IMAGE_LIMIT_PER_CLIENT` 調整。
+
 ## 其他指令
 
 | 指令 | 用途 |
