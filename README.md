@@ -19,6 +19,12 @@ npm run dev
 
 公開部署時，圖片辨識預設每天最多 200 次、同一來源每 10 分鐘 40 次。可用環境變數 `IMAGE_LIMIT_PER_DAY`、`IMAGE_LIMIT_PER_CLIENT` 調整。
 
+
+## 線上試用
+
+https://eattime.onrender.com
+
+不用安裝，打開就能使用。上傳的菜單圖片會傳給 Google Gemini 辨識，請勿上傳含個人資料的圖片。
 ## 其他指令
 
 | 指令 | 用途 |
